@@ -1,0 +1,11 @@
+;; M-: when in the fasm manual buffer
+(defun imenu-setup-fasm-manual ()
+  (setq imenu-create-index-function 'imenu-default-create-index-function)
+  (setq imenu-generic-expression
+        '((nil
+        "^\\(\\(?:[0-9]\\.\\)+[0-9]+ .*+\\)
+        1)))
+  (setq vertico-sort-function 'vertico-sort-alpha))
+
+
+^\(\(?:[0-9]\.\)+[0-9]+ .*+\)
