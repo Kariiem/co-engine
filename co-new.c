@@ -51,21 +51,6 @@ void co_exit(void)
 }
 
 __attribute__((naked))
-void co_yield(void)
-{
-    __asm__(
-        "pushq %rbx\n\t"
-        "pushq %rbp\n\t"
-        "pushq %r12\n\t"
-        "pushq %r13\n\t"
-        "pushq %r14\n\t"
-        "pushq %r15\n\t"
-        "movq %rsp, %rdi\n\t"
-        "jmp co_switch\n\t"
-        );
-}
-
-__attribute__((naked))
 void co_restore(void *rsp)
 {
     (void)rsp;
@@ -82,6 +67,23 @@ void co_restore(void *rsp)
         );
 }
 
+__attribute__((naked))
+void co_yield(void)
+{
+    /* sets the restore point */
+    __asm__(
+        "pushq %rbx\n\t"
+        "pushq %rbp\n\t"
+        "pushq %r12\n\t"
+        "pushq %r13\n\t"
+        "pushq %r14\n\t"
+        "pushq %r15\n\t"
+        "movq %rsp, %rdi\n\t"
+        "jmp co_switch\n\t"
+        );
+}
+
+
 void co_switch(void *rsp)
 {
     global_ctx.items[global_ctx.current].rsp = rsp;
@@ -93,23 +95,7 @@ void co_new(void (*fn)(void))
 {
 #define push(rsp, v) (*(--rsp) = (uintptr_t)(v))
     void *base = malloc(CO_STACK_SIZE);
-    /* aligned to 16-byte, since malloc returns a pointer aligned to 16-byte (usually)
-     * and CO_STACK_SIZE is a multiple of 16
-     */
     uintptr_t *ursp = (uintptr_t *)((uintptr_t)base + CO_STACK_SIZE);
-    /* since exit can invoke a syscall, we need to align it to 16 byte,
-     * push causes the stack to grow by 8-bytes (word size) messing up the
-     * alignment, so we allocate additional zero-word, the order depends
-     * on the endianess, my pc is little-endian, so the least significant byte
-     * is stored at the lower memory address, so
-     * low address | [exit][zero-word] | high address
-     *               ^ stack-top
-     * exit is store at the top, since the ret instruction pops return address (word) from
-     * the stack.
-     * swapping the following to instructions causes pc/rip to point to zero, a seg fault.
-     * note that there are cases when pushing each once,
-     * these are affected by epilogue and prologue.
-     */
     push(ursp, 0);
     push(ursp, &co_exit);
     push(ursp, &co_exit);
