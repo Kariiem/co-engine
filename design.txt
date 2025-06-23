@@ -1,0 +1,80 @@
+/* IMPORTANT NOTE :
+ *   tolerate the syntax related to restoring/saving instructions,
+ *   this is a blue print, it will be implemented in pure fasm assembly, so don't worry
+ *   about not being able to save/read rip, rsp, ... from C.
+ */
+
+struct Coroutine_context {
+    void* rip;                  /* the rip to complete from when this coroutine resumes */
+    void* stack_mem;            /* the stack memory base address for this coroutine, it might be better called rbp */
+    void* rsp;                  /* this represents the rsp of the current coroutine, so it points to the top of the stack */
+};
+
+
+/* the following constitutes the coroutine queue */
+static struct Coroutine_context contexts[10]; /* a fixed array of contexts, for simplifying the manner, we can only allocate up to 10 coroutines */
+static int context_count = 0;                 /* the number of allocated coroutines */
+static int current_context = 0;               /* the current executing coroutine, 0 means the default/main coroutine  */
+
+
+__attribute__(noreturn)
+void co_trampoline(void (*f)(void))
+{
+    /* call rdi |the first argument| */
+    /* jmp co_exit */
+}
+void co_exit(void)
+{
+    co_yield();
+}
+
+void co_init(void)
+{
+    /* this function allocates the default context at context[0] */
+    Coroutine_context *ctx = &contexts[0];
+    /* mov ctx->rip,       rip */
+    /* mov ctx->stack_mem, rbp */
+    /* mov ctx->rsp,       rsp */
+}
+
+void co_go(void (*f)(void))
+{
+    /* this function takes a function pointer to a void f(void) function and create a coroutine from it */
+    ++context_count;            /* increase the number of allocated contexts */
+    /* Alternative 1 */
+    /* contexts[context_count] = alloc_context(f), somehow, this function sets the stack_mem to the start address of the memory, and rsp to stack_mem + CO_STACK_SIZE, and does
+     * push the address of the co_exit function on the new stack
+     * mov contexts[context_count].rip, f |we set the intruction pointer of the created coroutine to the function pointer it represents| */
+
+    /* Alternative 2 | this will not work, since on restoring the context with yield, we have lost rdi [the function pointer argument] */
+    /* contexts[context_count] = alloc_context(f), somehow, this function sets the stack_mem to the start address of the memory, and rsp to stack_mem + CO_STACK_SIZE, and does
+     * mov contexts[context_count].rip, co_trampoline */
+
+}
+
+void co_yield(void)
+{
+    /* this function does two steps,
+     * 1- it saves the progress of the current_context, then
+     * 2- it advances the current_context in the coroutine queue, effectively handling control from the current coroutine to the next one.
+     */
+    Coroutine_context *ctx = &contexts[current_context];
+
+    /* 1- save the progress the of the current_context */
+    /* we save how far we advanced the rip in the coroutine corresponding function */
+    /* mov ctx->rip, rip */
+    /* we save how much the rsp allocated in order to preserve the local variables */
+    /* mov ctx->rsp, rsp */
+
+
+    /* 2- advance the current_context forward in the queue */
+    current_context = (current_context + 1) % context_count;
+    Coroutine_context *ctx = &contexts[current_context];
+
+    /* the order here matters, we jmp after we set the rsp, otherwise jmp ctx->rip would never hit the next instruction */
+    /* then it sets the rsp register to the current context values */
+    /* mov rsp,  ctx->rsp */
+    /* then it sets the rip register to the current context values */
+    /* jmp ctx->rip */
+
+}
