@@ -7,6 +7,25 @@
 
 #include <unistd.h>
 
+#ifdef __SANITIZE_ADDRESS__
+#    define HAS_ASAN 1
+#endif
+
+#if defined(__has_feature)
+#    if __has_feature(address_sanitizer)
+#        define HAS_ASAN 1
+#    endif
+#endif
+
+#if HAS_ASAN
+extern void __sanitizer_start_switch_fiber(void **fake_stack_save,
+                                           const void *bottom,
+                                           size_t size);
+extern void __sanitizer_finish_switch_fiber(void *fake_stack_save,
+                                            const void **bottom_old,
+                                            size_t *size_old);
+#endif
+
 #define co_assert(expr)                                                 \
     do {                                                                \
         if (!(expr)) {                                                  \
@@ -15,23 +34,30 @@
         }                                                               \
     } while(0)
 
-#define CO_STACK_SIZE (64 * 1024)
+#define CO_STACK_SIZE (16 * 1024)
 #define CO_CAP 10
 
 typedef struct {
     int32_t id;
+    size_t stack_size;
     jmp_buf env;
     void *base;
+#if HAS_ASAN
+    void *fake_stack;
+#endif
 } Context;
 
 typedef struct Contexts Contexts;
 struct Contexts {
     int32_t count;
     int32_t current;
+#if HAS_ASAN
+    int32_t prev;
+#endif
     Context items[CO_CAP];
 };
 
-static const int32_t main_ctx = 0;
+static int32_t const main_ctx = 0;
 static Contexts global_ctx = {.count = 1, .current = main_ctx };
 
 typedef enum {
@@ -48,20 +74,44 @@ void swap_ctx(Context *x, Context *y)
 
 #define setsp(ptr) __asm__ volatile ("mov %0, %%rsp\n"::"r" (ptr):"memory")
 
-#define co_new(fn)                                                      \
+#if HAS_ASAN
+#    define co_init_fake_stack(ctx) ctx->fake_stack = NULL
+#else
+#    define co_init_fake_stack(ctx)
+#endif
+
+
+
+#if HAS_ASAN
+#    define asan_finish                                                 \
     do {                                                                \
-        void *base = malloc(CO_STACK_SIZE);                             \
-        co_assert(base);                                                \
-        Context *ctx = &global_ctx.items[global_ctx.count];             \
-        ctx->id = global_ctx.count;                                     \
-        ctx->base = base;                                               \
-        void *top = (char*)ctx->base + CO_STACK_SIZE;                   \
-        if (setjmp(ctx->env)) {                                         \
-            setsp(top);                                                 \
-            fn;                                                         \
-            co_exit();                                                  \
+        if (global_ctx.prev != main_ctx) {                              \
+            void *fake_stack_save = global_ctx.items[global_ctx.prev].fake_stack; \
+            __sanitizer_finish_switch_fiber(fake_stack_save, NULL, NULL); \
         }                                                               \
-        ++global_ctx.count;                                             \
+    } while (0)
+#else
+#    define asan_finish
+#endif
+
+
+#define co_new(fn)                                              \
+    do {                                                        \
+        void *base = malloc(CO_STACK_SIZE);                     \
+        assert(base);                                           \
+        Context *ctx = &global_ctx.items[global_ctx.count];     \
+        ctx->id = global_ctx.count;                             \
+        ctx->stack_size = CO_STACK_SIZE;                        \
+        ctx->base = base;                                       \
+        co_init_fake_stack(ctx);                                \
+        void *top = (char*)ctx->base + CO_STACK_SIZE;           \
+        if (setjmp(ctx->env)) {                                 \
+            setsp(top);                                         \
+            asan_finish;                                        \
+            fn;                                                 \
+            co_exit();                                          \
+        }                                                       \
+        ++global_ctx.count;                                     \
     } while (0)
 
 
@@ -80,11 +130,29 @@ void co_exit(void)
 void co_yield(void)
 {
     int ret = setjmp(global_ctx.items[global_ctx.current].env);
-    if (!ret) {
+    if (ret == 0) {
+        global_ctx.prev    = global_ctx.current;
+
+#if HAS_ASAN
+        if (global_ctx.current != main_ctx) {
+            void **fake_stack_save = &global_ctx.items[global_ctx.current].fake_stack;
+            const void *bottom     = global_ctx.items[global_ctx.current].base;
+            size_t size            = global_ctx.items[global_ctx.current].stack_size;
+
+            __sanitizer_start_switch_fiber(fake_stack_save, bottom, size);
+        }
+#endif
         global_ctx.current = (global_ctx.current + 1) % global_ctx.count;
         longjmp(global_ctx.items[global_ctx.current].env, LONGJMP_SWITCH);
-
-    } else if (ret == LONGJMP_FREE_LAST) {
+    } else if (ret == LONGJMP_SWITCH) {
+#if HAS_ASAN
+        if (global_ctx.prev != main_ctx) {
+            void *fake_stack_save = global_ctx.items[global_ctx.prev].fake_stack;
+            __sanitizer_finish_switch_fiber(fake_stack_save, NULL, NULL);
+        }
+#endif
+    }
+    else if (ret == LONGJMP_FREE_LAST) {
         /* co_exit() swapped the exiting context to position 'count - 1'
          * and decremented count
          */
@@ -99,7 +167,7 @@ void co_yield(void)
 void counter(int start, int end, int step)
 {
     for (int i = start; i < end; i+= step) {
-        printf("[%d] %d\n", global_ctx.current, i);
+        printf("[%d] %d\n", global_ctx.items[global_ctx.current].id, i);
         co_yield();
     }
 }
@@ -123,8 +191,9 @@ void pong(void)
 int main(void)
 {
     co_new(counter(1, 10, 1));
-    co_new(ping());
-    co_new(pong());
+    co_new(counter(1, 10, 1));
+    co_new(counter(1, 10, 1));
+    co_new(counter(1, 10, 1));
 
     while(global_ctx.count > 1) co_yield();
 
