@@ -1,3 +1,6 @@
+/*
+gcc -Wall -Wextra -Wpedantic -o coro coro.c && ./coro
+*/
 #include <assert.h>
 #include <stdalign.h>
 #include <setjmp.h>
@@ -106,7 +109,7 @@ void co_yield(void);
     (global_ctx.items[global_ctx.count].id = global_ctx.count,          \
      global_ctx.items[global_ctx.count].base = malloc(_stack_size),     \
      global_ctx.items[global_ctx.count].stack_size = _stack_size,       \
-     (char *)global_ctx.items[global_ctx.count].base + _stack_size)
+     ((char *)global_ctx.items[global_ctx.count].base) + _stack_size)
 
 #define co_new(fn)                                              \
     ({                                                          \

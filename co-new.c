@@ -4,6 +4,12 @@
 #include <stdlib.h>
 #include <stdio.h>
 
+#define align_fwd(n, a)          _align_fwd_mask(n, (a) - 1)
+#define _align_fwd_mask(n, mask) (((n) + (mask)) & ~(mask))
+
+#define align_bwd(n,a)           _align_bwd_mask(n, (a) - 1)
+#define _align_bwd_mask(n, mask) ((n) & ~(mask))
+
 void co_yield(void);
 void co_restore(void *rsp);
 void co_switch(void *rsp);
